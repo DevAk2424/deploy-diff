@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deploy-diff"
+version = "0.1.0"
+description = "Compare error fingerprints in logs before and after a release. Free, local, privacy-first."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+deploy-diff = "deploy_diff.cli:main"
+
+[tool.setuptools]
+packages = ["deploy_diff"]

@@ -1,0 +1,11 @@
+2026-12-30T09:00:01Z INFO [checkout] service started version 1.4.2
+2026-12-30T09:01:12Z INFO [checkout] order 88123 confirmed for user@example.com
+2026-12-30T09:02:03Z ERROR [payments] gateway timeout after 3000ms request 9f2c1a44-1234-4abc-9def-0123456789ab
+2026-12-30T09:03:44Z ERROR [payments] gateway timeout after 5120ms request 77aa10bc-2222-4def-8abc-0123456789cd
+2026-12-30T09:04:10Z ERROR [inventory] NullPointerException at com.shop.Stock.reserve(Stock.java:88) sku 'A-100'
+2026-12-30T09:05:31Z WARN [checkout] slow query took 1840ms on /api/cart
+2026-12-30T09:06:02Z WARN [checkout] slow query took 2210ms on /api/cart
+2026-12-30T09:07:19Z ERROR [auth] token validation failed for session abcdef1234567890
+Traceback (most recent call last):
+  File "worker.py", line 41, in run
+ValueError: bad payload 991

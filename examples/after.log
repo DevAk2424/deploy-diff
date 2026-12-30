@@ -1,0 +1,11 @@
+2026-12-30T11:00:01Z INFO [checkout] service started version 1.5.0
+2026-12-30T11:01:12Z INFO [checkout] order 90417 confirmed for user@example.com
+2026-12-30T11:02:03Z ERROR [payments] gateway timeout after 4100ms request 1111aaaa-3333-4abc-9def-0123456789ef
+2026-12-30T11:03:44Z WARN [checkout] slow query took 1930ms on /api/cart
+2026-12-30T11:04:10Z ERROR [search] connection refused to 10.0.4.17:9200 index 'products'
+2026-12-30T11:05:31Z ERROR [search] connection refused to 10.0.4.18:9200 index 'orders'
+2026-12-30T11:06:02Z ERROR [search] connection refused to 10.0.4.17:9200 index 'users'
+2026-12-30T11:07:19Z FATAL [billing] schema mismatch column 'tax_rate' missing password=hunter2secret
+Traceback (most recent call last):
+  File "billing.py", line 87, in charge
+KeyError: 'tax_rate'

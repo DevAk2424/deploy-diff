@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeployDiff — new vs fixed errors between releases</title>
+<meta name="description" content="Free, local, privacy-first tool that compares error fingerprints in logs before and after a release.">
+<style>
+  :root{--bg:#0f1419;--panel:#171e26;--panel2:#1d2631;--text:#e6edf3;--muted:#8b98a5;
+        --accent:#2f81f7;--new:#f85149;--fixed:#3fb950;--rec:#d29922;--border:#2a3644}
+  *{box-sizing:border-box} body{margin:0;font:15px/1.5 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text)}
+  header{padding:28px 20px 8px;max-width:1180px;margin:auto;display:flex;gap:14px;align-items:center}
+  header svg{flex:none} h1{margin:0;font-size:28px} .tag{color:var(--muted);margin:2px 0 0}
+  main{max-width:1180px;margin:auto;padding:16px 20px 40px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media(max-width:820px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px}
+  label{font-weight:600;display:block;margin-bottom:8px}
+  textarea{width:100%;height:220px;background:var(--panel2);color:var(--text);border:1px solid var(--border);
+           border-radius:8px;padding:10px;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}
+  button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-weight:600;cursor:pointer}
+  button.secondary{background:var(--panel2);color:var(--text);border:1px solid var(--border)}
+  button:hover{filter:brightness(1.12)}
+  .verdict{font-size:17px;font-weight:700;padding:14px 16px;border-radius:10px;border:1px solid var(--border);background:var(--panel);margin:16px 0}
+  .verdict.bad{border-color:var(--new);color:#ffb4ae}.verdict.good{border-color:var(--fixed);color:#a7f3b8}
+  h2{font-size:18px;margin:22px 0 10px} h2 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:top;font-size:13.5px}
+  th{color:var(--muted);font-weight:600} code{font:12px ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
+  .muted{color:var(--muted)} .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
+  .stat{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px}
+  .stat b{font-size:22px;display:block}.stat span{color:var(--muted);font-size:13px}
+  footer{max-width:1180px;margin:auto;padding:0 20px 32px;color:var(--muted);font-size:13.5px}
+</style>
+</head>
+<body>
+<header>
+  <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#2f81f7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M8 3v18"/><path d="M8 7h9l-2.5 3L17 13H8"/><path d="M16 21V9"/>
+  </svg>
+  <div>
+    <h1>DeployDiff</h1>
+    <p class="tag">What did this release break, fix, or leave recurring? Paste logs from before and after. Everything runs in your browser — nothing is uploaded.</p>
+  </div>
+</header>
+<main>
+  <div class="grid">
+    <div class="card">
+      <label for="before">Before release log</label>
+      <textarea id="before" placeholder="Paste the before log, or choose a file below"></textarea>
+      <div class="row"><input type="file" id="beforeFile" accept=".log,.txt,text/plain"></div>
+    </div>
+    <div class="card">
+      <label for="after">After release log</label>
+      <textarea id="after" placeholder="Paste the after log, or choose a file below"></textarea>
+      <div class="row"><input type="file" id="afterFile" accept=".log,.txt,text/plain"></div>
+    </div>
+  </div>
+  <div class="row">
+    <button id="compare">Compare releases</button>
+    <button class="secondary" id="sample">Load sample logs</button>
+    <label style="margin:0;font-weight:400"><input type="checkbox" id="redact" checked> Redact secrets &amp; PII in report</label>
+    <button class="secondary" id="dlMd" disabled>Download Markdown report</button>
+    <button class="secondary" id="dlJson" disabled>Download JSON</button>
+  </div>
+  <div id="out"></div>
+</main>
+<footer>Free and open source (MIT). Logs never leave this page. Prefer a terminal? Use the Python CLI in the same repository: <code>python3 -m deploy_diff examples/before.log examples/after.log</code></footer>
+
+<script>
+"use strict";
+const LEVELS=["TRACE","DEBUG","INFO","WARN","WARNING","ERROR","FATAL","CRITICAL"];
+const LEVEL_RE=new RegExp("\\b("+LEVELS.join("|")+")\\b","i");
+const ISSUE=new Set(["WARN","ERROR","FATAL"]);
+const REDACTIONS=[
+  [/\bAKIA[0-9A-Z]{16}\b/g,"<aws-access-key>"],
+  [/\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g,"<github-token>"],
+  [/\bsk-[A-Za-z0-9_\-]{16,}\b/g,"<api-key>"],
+  [/\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b/g,"<jwt>"],
+  [/\bBearer\s+[A-Za-z0-9._\-]+/gi,"Bearer <token>"],
+  [/\b(password|passwd|pwd|secret|token|api[_-]?key|authorization|auth)\s*[:=]\s*\S+/gi,"$1=<redacted>"],
+  [/\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/g,"<email>"],
+  [/\b(?:\d[ \-]?){13,16}\b/g,"<card>"],
+  [/\b\d{3}-\d{2}-\d{4}\b/g,"<ssn>"],
+  [/(?<!\d)(?:\+?1[ .\-]?)?\(?\d{3}\)?[ .\-]\d{3}[ .\-]\d{4}(?!\d)/g,"<phone>"]
+];
+function redact(t){for(const[p,r]of REDACTIONS)t=t.replace(p,r);return t;}
+function normalize(m){
+  return m.toLowerCase()
+    .replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/g,"<uuid>")
+    .replace(/\b[0-9a-f]{12,}\b/g,"<hex>")
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g,"<ip>")
+    .replace(/(\/[\w.\-]+)+/g,"<path>")
+    .replace(/'[^']*'|"[^"]*"/g,"<value>")
+    .replace(/\b\d+(?:\.\d+)?(?:ms|s|kb|mb|gb)?\b/g,"<n>")
+    .replace(/\s+/g," ").replace(/^[\s:-]+|[\s:-]+$/g,"").slice(0,200);
+}
+function hash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;return h.toString(16).padStart(8,"0");}
+function parse(text){
+  const entries=[];
+  text.split(/\r?\n/).forEach((raw,i)=>{
+    if(!raw.trim())return;
+    const lm=raw.match(LEVEL_RE);let level=lm?lm[1].toUpperCase():"UNKNOWN";
+    if(level==="WARNING")level="WARN"; if(level==="CRITICAL")level="FATAL";
+    const sm=raw.match(/\[([A-Za-z0-9_.\-]{2,40})\]|service[=:]\s*([A-Za-z0-9_.\-]+)/i);
+    const service=sm?(sm[1]||sm[2]):"unknown";
+    let msg=raw.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/,"")
+               .replace(LEVEL_RE,"").replace(/^\s*\[[A-Za-z0-9_.\-]{2,40}\]\s*/,"")
+               .replace(/^\s*[\[\]():\- ]+/,"").trim();
+    const signature=normalize(msg);
+    entries.push({line:i+1,raw,level,service,signature,fp:hash(level+"|"+service+"|"+signature)});
+  });
+  return entries;
+}
+function index(entries){
+  const map=new Map();
+  for(const e of entries){ if(!ISSUE.has(e.level))continue;
+    if(!map.has(e.fp))map.set(e.fp,{fp:e.fp,level:e.level,service:e.service,signature:e.signature,count:0,example:e.raw.trim().slice(0,300)});
+    map.get(e.fp).count++;
+  } return map;
+}
+function summary(entries){
+  const byLevel={},byService={};let issues=0,errors=0;
+  for(const e of entries){byLevel[e.level]=(byLevel[e.level]||0)+1;byService[e.service]=(byService[e.service]||0)+1;
+    if(ISSUE.has(e.level))issues++; if(e.level==="ERROR"||e.level==="FATAL")errors++;}
+  return{entries:entries.length,issues,byLevel,byService,
+         errorRate:entries.length?Math.round(10000*errors/entries.length)/100:0};
+}
+let lastReport=null;
+function compare(){
+  const doRedact=document.getElementById("redact").checked;
+  let b=document.getElementById("before").value, a=document.getElementById("after").value;
+  const out=document.getElementById("out");
+  if(!b.trim()||!a.trim()){out.innerHTML='<div class="verdict">Paste both a before log and an after log first, or load the sample.</div>';return;}
+  if(doRedact){b=redact(b);a=redact(a);}
+  const be=parse(b),ae=parse(a),bi=index(be),ai=index(ae);
+  const fresh=[],fixed=[],recurring=[];
+  for(const[fp,it]of ai)if(!bi.has(fp))fresh.push({...it,before:0,after:it.count});
+  for(const[fp,it]of bi){
+    if(!ai.has(fp))fixed.push({...it,before:it.count,after:0});
+    else{const aft=ai.get(fp);recurring.push({...aft,before:it.count,after:aft.count});}
+  }
+  fresh.sort((x,y)=>y.after-x.after);fixed.sort((x,y)=>y.before-x.before);
+  recurring.sort((x,y)=>Math.abs(y.after-y.before)-Math.abs(x.after-x.before));
+  const bs=summary(be),as=summary(ae);
+  const newErrors=fresh.filter(i=>i.level==="ERROR"||i.level==="FATAL").reduce((s,i)=>s+i.after,0);
+  let verdict,cls="";
+  if(newErrors){verdict="REGRESSION RISK: "+fresh.length+" new issue fingerprint(s), "+newErrors+" new error/fatal line(s) after the release.";cls="bad";}
+  else if(fixed.length&&!fresh.length){verdict="IMPROVED: "+fixed.length+" issue fingerprint(s) fixed, none new.";cls="good";}
+  else if(fresh.length){verdict="REVIEW: "+fresh.length+" new warning fingerprint(s), no new errors.";}
+  else{verdict="STABLE: no new issue fingerprints after the release.";cls="good";}
+  lastReport={verdict,redacted:doRedact,before:bs,after:as,new:fresh,fixed,recurring};
+  const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const pct=i=>i.before===0?"new":((100*(i.after-i.before)/i.before).toFixed(1).replace(/^-/,"−")+"%");
+  const table=(title,color,items)=>"<h2><span class='dot' style='background:"+color+"'></span>"+title+" ("+items.length+")</h2>"+
+    (items.length?"<table><tr><th>Fingerprint</th><th>Level</th><th>Service</th><th>Before → After</th><th>Signature</th></tr>"+
+      items.map(i=>"<tr><td><code>"+i.fp+"</code></td><td>"+i.level+"</td><td>"+esc(i.service)+"</td><td>"+i.before+" → "+i.after+" ("+pct(i)+")</td><td><code>"+esc(i.signature)+"</code><br><span class='muted'>"+esc(i.example)+"</span></td></tr>").join("")+"</table>"
+      :"<p class='muted'>None.</p>");
+  out.innerHTML="<div class='verdict "+cls+"'>"+esc(verdict)+"</div>"+
+    "<div class='stats'>"+
+    "<div class='stat'><b>"+fresh.length+"</b><span>new fingerprints</span></div>"+
+    "<div class='stat'><b>"+fixed.length+"</b><span>fixed fingerprints</span></div>"+
+    "<div class='stat'><b>"+recurring.length+"</b><span>recurring</span></div>"+
+    "<div class='stat'><b>"+bs.errorRate+"% → "+as.errorRate+"%</b><span>error rate</span></div>"+
+    "<div class='stat'><b>"+bs.issues+" → "+as.issues+"</b><span>issue lines (WARN+)</span></div></div>"+
+    table("New errors and warnings","var(--new)",fresh)+
+    table("Fixed by this release","var(--fixed)",fixed)+
+    table("Recurring","var(--rec)",recurring)+
+    "<h2>Breakdown</h2><p class='muted'>Before levels: "+esc(JSON.stringify(bs.byLevel))+"<br>After levels: "+esc(JSON.stringify(as.byLevel))+
+    "<br>Before services: "+esc(JSON.stringify(bs.byService))+"<br>After services: "+esc(JSON.stringify(as.byService))+"</p>";
+  document.getElementById("dlMd").disabled=false;
+  document.getElementById("dlJson").disabled=false;
+}
+function download(name,text,type){
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),500);
+}
+function markdown(r){
+  const sec=(t,items)=>"\n## "+t+" ("+items.length+")\n\n"+(items.length?items.map(i=>"- `["+i.fp+"]` **"+i.level+"** ["+i.service+"] "+i.before+" -> "+i.after+": `"+i.signature+"`\n  - Example: `"+i.example+"`").join("\n"):"None.")+"\n";
+  return "# DeployDiff incident report\n\n**Verdict:** "+r.verdict+"\n\n| | Before | After |\n|---|---|---|\n| Entries | "+r.before.entries+" | "+r.after.entries+" |\n| Issues (WARN+) | "+r.before.issues+" | "+r.after.issues+" |\n| Error rate | "+r.before.errorRate+"% | "+r.after.errorRate+"% |\n\nSecrets/PII redacted: "+(r.redacted?"yes":"no")+"\n"+
+    sec("New errors and warnings",r.new)+sec("Fixed by this release",r.fixed)+sec("Recurring",r.recurring);
+}
+const SAMPLE_BEFORE=`2026-12-30T09:00:01Z INFO [checkout] service started version 1.4.2
+2026-12-30T09:02:03Z ERROR [payments] gateway timeout after 3000ms request 9f2c1a44-1234-4abc-9def-0123456789ab
+2026-12-30T09:03:44Z ERROR [payments] gateway timeout after 5120ms request 77aa10bc-2222-4def-8abc-0123456789cd
+2026-12-30T09:04:10Z ERROR [inventory] NullPointerException at com.shop.Stock.reserve(Stock.java:88) sku 'A-100'
+2026-12-30T09:05:31Z WARN [checkout] slow query took 1840ms on /api/cart
+2026-12-30T09:06:02Z WARN [checkout] slow query took 2210ms on /api/cart`;
+const SAMPLE_AFTER=`2026-12-30T11:00:01Z INFO [checkout] service started version 1.5.0
+2026-12-30T11:02:03Z ERROR [payments] gateway timeout after 4100ms request 1111aaaa-3333-4abc-9def-0123456789ef
+2026-12-30T11:03:44Z WARN [checkout] slow query took 1930ms on /api/cart
+2026-12-30T11:04:10Z ERROR [search] connection refused to 10.0.4.17:9200 index 'products'
+2026-12-30T11:05:31Z ERROR [search] connection refused to 10.0.4.18:9200 index 'orders'
+2026-12-30T11:07:19Z FATAL [billing] schema mismatch column 'tax_rate' missing password=hunter2secret`;
+document.getElementById("compare").addEventListener("click",compare);
+document.getElementById("sample").addEventListener("click",()=>{
+  document.getElementById("before").value=SAMPLE_BEFORE;
+  document.getElementById("after").value=SAMPLE_AFTER;compare();
+});
+document.getElementById("dlMd").addEventListener("click",()=>lastReport&&download("deploydiff-report.md",markdown(lastReport),"text/markdown"));
+document.getElementById("dlJson").addEventListener("click",()=>lastReport&&download("deploydiff-report.json",JSON.stringify(lastReport,null,2),"application/json"));
+for(const[ta,file]of[["before","beforeFile"],["after","afterFile"]]){
+  document.getElementById(file).addEventListener("change",async e=>{
+    const f=e.target.files[0]; if(f)document.getElementById(ta).value=await f.text();
+  });
+}
+</script>
+</body>
+</html>
