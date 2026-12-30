@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="540" viewBox="0 0 1200 540" role="img" aria-label="DeployDiff architecture">
+<defs>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>
+  <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.6" fill="#e2e8f0"/></pattern>
+  <style>
+    .t{font-family:Inter,Segoe UI,Helvetica,Arial,sans-serif}
+    .title{font-size:26px;font-weight:700;fill:#0f172a}
+    .sub{font-size:14px;fill:#64748b}
+    .h{font-size:17px;font-weight:700;fill:#0f172a}
+    .b{font-size:13px;fill:#475569}
+    .chip{font-size:14px;font-weight:700}
+    .box{fill:#ffffff;stroke:#cbd5e1;stroke-width:1.5}
+    .flow{fill:none;stroke:#94a3b8;stroke-width:2;marker-end:url(#arrow)}
+  </style>
+</defs>
+<rect width="1200" height="540" fill="#f8fafc"/>
+<rect width="1200" height="540" fill="url(#dots)"/>
+<text x="48" y="52" class="t title">DeployDiff architecture</text>
+<text x="48" y="78" class="t sub">What did this release break, fix, or leave recurring? Local only. No uploads.</text>
+
+<!-- inputs -->
+<g class="t">
+<rect x="48" y="150" width="170" height="92" rx="14" class="box"/>
+<rect x="48" y="150" width="170" height="8" rx="4" fill="#2563eb"/>
+<text x="68" y="188" class="h">Before logs</text><text x="68" y="212" class="b">previous release</text>
+<rect x="48" y="292" width="170" height="92" rx="14" class="box"/>
+<rect x="48" y="292" width="170" height="8" rx="4" fill="#7c3aed"/>
+<text x="68" y="330" class="h">After logs</text><text x="68" y="354" class="b">new release</text>
+</g>
+<!-- pipeline -->
+<g class="t">
+<rect x="300" y="206" width="150" height="120" rx="14" class="box"/><rect x="300" y="206" width="150" height="8" rx="4" fill="#0891b2"/>
+<text x="320" y="248" class="h">Parser</text><text x="320" y="272" class="b">timestamp, level,</text><text x="320" y="290" class="b">service, stack trace</text>
+
+<rect x="505" y="206" width="165" height="120" rx="14" class="box"/><rect x="505" y="206" width="165" height="8" rx="4" fill="#0d9488"/>
+<text x="525" y="248" class="h">Fingerprinter</text><text x="525" y="272" class="b">normalize ids, IPs,</text><text x="525" y="290" class="b">paths, numbers</text>
+
+<rect x="725" y="206" width="150" height="120" rx="14" class="box"/><rect x="725" y="206" width="150" height="8" rx="4" fill="#d97706"/>
+<text x="745" y="248" class="h">Redactor</text><text x="745" y="272" class="b">secrets and PII</text><text x="745" y="290" class="b">masked by default</text>
+
+<rect x="930" y="120" width="222" height="150" rx="14" class="box"/><rect x="930" y="120" width="222" height="8" rx="4" fill="#0f172a"/>
+<text x="952" y="158" class="h">Diff Engine</text>
+<rect x="952" y="176" width="82" height="30" rx="15" fill="#fee2e2"/><text x="972" y="196" class="chip" fill="#b91c1c">NEW</text>
+<rect x="1044" y="176" width="88" height="30" rx="15" fill="#dcfce7"/><text x="1058" y="196" class="chip" fill="#15803d">FIXED</text>
+<rect x="952" y="216" width="128" height="30" rx="15" fill="#fef3c7"/><text x="966" y="236" class="chip" fill="#b45309">RECURRING</text>
+
+<rect x="930" y="320" width="222" height="120" rx="14" class="box"/><rect x="930" y="320" width="222" height="8" rx="4" fill="#2563eb"/>
+<text x="952" y="358" class="h">Outputs</text>
+<text x="952" y="384" class="b">Markdown / JSON report</text>
+<text x="952" y="404" class="b">Web UI  ·  CLI CI gate</text>
+<text x="952" y="424" class="b">exit 2 on new errors</text>
+</g>
+<!-- flows -->
+<path id="p1" class="flow" d="M218 196 C 260 196, 260 240, 296 252"/>
+<path id="p2" class="flow" d="M218 338 C 260 338, 260 292, 296 282"/>
+<path id="p3" class="flow" d="M450 266 L501 266"/>
+<path id="p4" class="flow" d="M670 266 L721 266"/>
+<path id="p5" class="flow" d="M875 250 C 905 240, 900 205, 926 198"/>
+<path id="p6" class="flow" d="M1041 270 L1041 316"/>
+<!-- animated pulses -->
+<circle r="6" fill="#2563eb"><animateMotion dur="2.4s" repeatCount="indefinite"><mpath href="#p1"/></animateMotion></circle>
+<circle r="6" fill="#7c3aed"><animateMotion dur="2.4s" begin="0.4s" repeatCount="indefinite"><mpath href="#p2"/></animateMotion></circle>
+<circle r="6" fill="#0891b2"><animateMotion dur="1.6s" begin="0.8s" repeatCount="indefinite"><mpath href="#p3"/></animateMotion></circle>
+<circle r="6" fill="#0d9488"><animateMotion dur="1.6s" begin="1.2s" repeatCount="indefinite"><mpath href="#p4"/></animateMotion></circle>
+<circle r="6" fill="#d97706"><animateMotion dur="1.8s" begin="1.6s" repeatCount="indefinite"><mpath href="#p5"/></animateMotion></circle>
+<circle r="6" fill="#0f172a"><animateMotion dur="1.4s" begin="2s" repeatCount="indefinite"><mpath href="#p6"/></animateMotion></circle>
+<text x="48" y="500" class="t sub">Python standard library CLI + single-file web UI · 0 dependencies · runs fully offline</text>
+</svg>

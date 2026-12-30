@@ -1,5 +1,11 @@
 # DeployDiff
 
+[![GitHub stars](https://img.shields.io/github/stars/DevAk2424/deploy-diff?style=flat-square)](https://github.com/DevAk2424/deploy-diff/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/DevAk2424/deploy-diff?style=flat-square)](https://github.com/DevAk2424/deploy-diff/forks)
+[![Last commit](https://img.shields.io/github/last-commit/DevAk2424/deploy-diff?style=flat-square)](https://github.com/DevAk2424/deploy-diff/commits/main)
+[![Repo size](https://img.shields.io/github/repo-size/DevAk2424/deploy-diff?style=flat-square)](https://github.com/DevAk2424/deploy-diff)
+[![License: MIT](https://img.shields.io/github/license/DevAk2424/deploy-diff?style=flat-square)](LICENSE)
+
 **What did this release break, fix, or leave recurring?**
 
 Log viewers tell you what broke. DeployDiff tells you what *changed* because
@@ -11,6 +17,29 @@ so the report is safe to paste into an incident channel.
 Free, local, and privacy-first: no accounts, no API keys, no uploads, no
 tracking. The web UI runs entirely in your browser; the CLI is pure Python
 standard library.
+
+## Architecture
+
+![DeployDiff architecture: before and after logs flow through parser, fingerprinter, and redactor into the diff engine, which reports new, fixed, and recurring errors](docs/architecture.svg)
+
+Animated Lucid-style diagram; source: [docs/architecture.svg](docs/architecture.svg).
+
+## Live metrics
+
+Badges above update in real time from GitHub. Measured values below were
+checked on 2026-12-30; reproduce with the commands in Quick start and Tests.
+
+| Metric | Value |
+| --- | --- |
+| Tests | 18 passing (`python3 -m unittest discover -s tests`) |
+| Dependencies | 0 (Python standard library + single-file web UI) |
+| Code size | 721 lines (380 Python, 209 web UI, 132 tests) |
+| Repository files | 13 |
+| Redaction patterns | 10 (keys, tokens, JWTs, passwords, email, card, SSN, phone) |
+| Sample verdict | `REGRESSION RISK` |
+| Sample diff | 2 new, 2 fixed, 2 recurring fingerprints |
+| Sample error rate | 36.36% before, 45.45% after |
+| Cost | Free, MIT licensed, runs offline |
 
 ## Quick start
 
