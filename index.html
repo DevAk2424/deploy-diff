@@ -40,7 +40,7 @@
   </svg>
   <div>
     <h1>DeployDiff</h1>
-    <p class="tag">What did this release break, fix, or leave recurring? Paste logs from before and after. Everything runs in your browser — nothing is uploaded.</p>
+    <p class="tag">What did this release break, fix, or leave recurring? Paste plain, JSON, logfmt, or syslog logs from before and after. Everything runs in your browser — nothing is uploaded.</p>
   </div>
 </header>
 <main>
@@ -62,6 +62,7 @@
     <label style="margin:0;font-weight:400"><input type="checkbox" id="redact" checked> Redact secrets &amp; PII in report</label>
     <button class="secondary" id="dlMd" disabled>Download Markdown report</button>
     <button class="secondary" id="dlJson" disabled>Download JSON</button>
+    <button class="secondary" id="dlHtml" disabled>Download HTML report</button>
   </div>
   <div id="out"></div>
 </main>
@@ -72,6 +73,7 @@
 const LEVELS=["TRACE","DEBUG","INFO","WARN","WARNING","ERROR","FATAL","CRITICAL"];
 const LEVEL_RE=new RegExp("\\b("+LEVELS.join("|")+")\\b","i");
 const ISSUE=new Set(["WARN","ERROR","FATAL"]);
+const WEIGHTS={WARN:1,ERROR:3,FATAL:5};
 const REDACTIONS=[
   [/\bAKIA[0-9A-Z]{16}\b/g,"<aws-access-key>"],
   [/\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g,"<github-token>"],
@@ -96,44 +98,181 @@ function normalize(m){
     .replace(/\s+/g," ").replace(/^[\s:-]+|[\s:-]+$/g,"").slice(0,200);
 }
 function hash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;return h.toString(16).padStart(8,"0");}
+function coerceLevel(v){
+  if(typeof v==="number")return{10:"TRACE",20:"DEBUG",30:"INFO",40:"WARN",50:"ERROR",60:"FATAL"}[v]||"UNKNOWN";
+  let l=String(v||"").trim().toUpperCase();
+  if(l==="WARNING")l="WARN"; if(l==="CRITICAL")l="FATAL"; if(l==="ERR")l="ERROR";
+  return LEVELS.includes(l)?l:"UNKNOWN";
+}
+function parseTs(raw){
+  const m=String(raw).match(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/);
+  if(m){const d=Date.parse(m[0].replace(" ","T"));if(!isNaN(d))return d;}
+  if(typeof raw==="number")return raw>1e11?raw:raw*1000;
+  return null;
+}
+function finish(line,raw,level,service,msg,format,ts){
+  const signature=normalize(msg);
+  return{line,raw,level,service,signature,format,ts,fp:hash(level+"|"+service+"|"+signature)};
+}
+function parseLine(raw,i){
+  const t=raw.trim();
+  if(t.startsWith("{")&&t.endsWith("}")){
+    try{const d=JSON.parse(t);
+      if(d&&typeof d==="object")return finish(i+1,raw,
+        coerceLevel(d.level??d.severity??d.lvl),
+        String(d.service||d.app||d.logger||d.component||"unknown"),
+        String(d.msg||d.message||d.event||d.error||""),"json",
+        parseTs(d.ts??d.time??d.timestamp??d["@timestamp"]));
+    }catch(e){/* fall through */}
+  }
+  const pairs=[...raw.matchAll(/([A-Za-z_][\w.\-]*)=("(?:[^"\\]|\\.)*"|\S+)/g)];
+  if(pairs.length>=2){
+    const f={};for(const[,k,v]of pairs)f[k.toLowerCase()]=v.replace(/^"|"$/g,"");
+    if(f.level||f.lvl||f.severity||f.msg||f.message||f.event)
+      return finish(i+1,raw,coerceLevel(f.level||f.lvl||f.severity),
+        f.service||f.app||f.logger||"unknown",
+        f.msg||f.message||f.event||"","logfmt",parseTs(f.ts||f.time||f.timestamp||raw));
+  }
+  const sys=t.match(/^(?:<(\d{1,3})>)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2} \d{2}:\d{2}:\d{2}\s+(\S+)\s+([A-Za-z0-9_.\-/]+?)(?:\[\d+\])?:\s*(.*)$/);
+  if(sys){
+    const lm=sys[4].match(LEVEL_RE);
+    let level,msg;
+    if(lm){level=coerceLevel(lm[1]);msg=sys[4].replace(LEVEL_RE,"").replace(/^[\s:-]+/,"");}
+    else if(sys[1]!==undefined){const sev=+sys[1]%8;
+      level=sev<=2?"FATAL":sev===3?"ERROR":sev===4?"WARN":"INFO";msg=sys[4];}
+    else{level="UNKNOWN";msg=sys[4];}
+    return finish(i+1,raw,level,sys[3].split("/").pop(),msg,"syslog",null);
+  }
+  const lm=raw.match(LEVEL_RE);
+  const sm=raw.match(/\[([A-Za-z0-9_.\-]{2,40})\]|service[=:]\s*([A-Za-z0-9_.\-]+)/i);
+  const msg=raw.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/,"")
+    .replace(LEVEL_RE,"").replace(/^\s*\[[A-Za-z0-9_.\-]{2,40}\]\s*/,"")
+    .replace(/^\s*[\[\]():\- ]+/,"").trim();
+  return finish(i+1,raw,lm?coerceLevel(lm[1]):"UNKNOWN",
+    sm?(sm[1]||sm[2]):"unknown",msg,"plain",parseTs(raw));
+}
 function parse(text){
   const entries=[];
-  text.split(/\r?\n/).forEach((raw,i)=>{
-    if(!raw.trim())return;
-    const lm=raw.match(LEVEL_RE);let level=lm?lm[1].toUpperCase():"UNKNOWN";
-    if(level==="WARNING")level="WARN"; if(level==="CRITICAL")level="FATAL";
-    const sm=raw.match(/\[([A-Za-z0-9_.\-]{2,40})\]|service[=:]\s*([A-Za-z0-9_.\-]+)/i);
-    const service=sm?(sm[1]||sm[2]):"unknown";
-    let msg=raw.replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?/,"")
-               .replace(LEVEL_RE,"").replace(/^\s*\[[A-Za-z0-9_.\-]{2,40}\]\s*/,"")
-               .replace(/^\s*[\[\]():\- ]+/,"").trim();
-    const signature=normalize(msg);
-    entries.push({line:i+1,raw,level,service,signature,fp:hash(level+"|"+service+"|"+signature)});
-  });
+  text.split(/\r?\n/).forEach((raw,i)=>{if(raw.trim())entries.push(parseLine(raw,i));});
   return entries;
 }
 function index(entries){
   const map=new Map();
-  for(const e of entries){ if(!ISSUE.has(e.level))continue;
-    if(!map.has(e.fp))map.set(e.fp,{fp:e.fp,level:e.level,service:e.service,signature:e.signature,count:0,example:e.raw.trim().slice(0,300)});
+  for(const e of entries){if(!ISSUE.has(e.level))continue;
+    if(!map.has(e.fp))map.set(e.fp,{fp:e.fp,level:e.level,service:e.service,
+      signature:e.signature,count:0,example:e.raw.trim().slice(0,300),
+      clusterSize:1,clusterConfidence:1,variants:[e.signature]});
     map.get(e.fp).count++;
-  } return map;
+  }return map;
+}
+function tokens(s){return new Set(s.match(/[a-z0-9<>]+/g)||[]);}
+function similarity(a,b){
+  const ta=tokens(a),tb=tokens(b);if(!ta.size||!tb.size)return 0;
+  let both=0;for(const t of ta)if(tb.has(t))both++;
+  return both/(ta.size+tb.size-both);
+}
+function cluster(bi,ai,threshold=0.82){
+  const items=new Map([...bi,...ai]),fps=[...items.keys()].sort();
+  const parent={};fps.forEach(fp=>parent[fp]=fp);
+  const find=x=>parent[x]===x?x:(parent[x]=find(parent[x]));
+  const sims={};
+  for(let i=0;i<fps.length;i++)for(let j=i+1;j<fps.length;j++){
+    const a=items.get(fps[i]),b=items.get(fps[j]);
+    if(a.level!==b.level||a.service!==b.service)continue;
+    const sim=similarity(a.signature,b.signature);
+    if(sim>=threshold){sims[fps[i]+"|"+fps[j]]=sim;parent[find(fps[j])]=find(fps[i]);}
+  }
+  const groups={};fps.forEach(fp=>{(groups[find(fp)]=groups[find(fp)]||[]).push(fp);});
+  const canonical={},meta={};
+  for(const members of Object.values(groups)){
+    const rep=members.reduce((best,fp)=>{
+      const score=(bi.get(fp)?.count||0)+(ai.get(fp)?.count||0);
+      const bestScore=(bi.get(best)?.count||0)+(ai.get(best)?.count||0);
+      return score>bestScore?fp:best;});
+    const memberSims=Object.entries(sims)
+      .filter(([k])=>members.includes(k.split("|")[0])&&members.includes(k.split("|")[1]))
+      .map(([,v])=>v);
+    meta[rep]={clusterSize:members.length,
+      clusterConfidence:memberSims.length?Math.round(Math.min(...memberSims)*1000)/1000:1,
+      variants:[...new Set(members.map(fp=>items.get(fp).signature))].sort()};
+    members.forEach(fp=>canonical[fp]=rep);
+  }
+  const remap=idx=>{const out=new Map();
+    for(const[fp,it]of idx){const rep=canonical[fp];
+      if(out.has(rep))out.get(rep).count+=it.count;
+      else out.set(rep,{...items.get(rep),count:it.count,...meta[rep]});}
+    return out;};
+  return[remap(bi),remap(ai)];
 }
 function summary(entries){
-  const byLevel={},byService={};let issues=0,errors=0;
-  for(const e of entries){byLevel[e.level]=(byLevel[e.level]||0)+1;byService[e.service]=(byService[e.service]||0)+1;
-    if(ISSUE.has(e.level))issues++; if(e.level==="ERROR"||e.level==="FATAL")errors++;}
-  return{entries:entries.length,issues,byLevel,byService,
-         errorRate:entries.length?Math.round(10000*errors/entries.length)/100:0};
+  const byLevel={},byService={},formats={};let issues=0,errors=0;
+  const stamps=[];
+  for(const e of entries){
+    byLevel[e.level]=(byLevel[e.level]||0)+1;
+    byService[e.service]=(byService[e.service]||0)+1;
+    formats[e.format]=(formats[e.format]||0)+1;
+    if(ISSUE.has(e.level))issues++;
+    if(e.level==="ERROR"||e.level==="FATAL")errors++;
+    if(e.ts)stamps.push(e.ts);
+  }
+  const n=Math.max(entries.length,1);
+  const duration=stamps.length?Math.round((Math.max(...stamps)-Math.min(...stamps))/600)/100:null;
+  return{entries:entries.length,issues,byLevel,byService,formats,
+    errorRate:Math.round(10000*errors/n)/100,
+    issuesPer1k:Math.round(100000*issues/n)/100,
+    durationMinutes:duration,
+    issuesPerMinute:duration?Math.round(1000*issues/duration)/1000:null};
+}
+function riskScore(fresh,fixed,recurring,bs,as){
+  const factors=[];
+  const add=(name,points,detail)=>{points=Math.round(points*10)/10;
+    if(points)factors.push({factor:name,points,detail});};
+  for(const[level,per,cap]of[["FATAL",18,36],["ERROR",10,30],["WARN",3,9]]){
+    const hits=fresh.filter(i=>i.level===level);
+    if(hits.length)add("new "+level+" fingerprints",Math.min(cap,per*hits.length),
+      hits.length+" new "+level+" fingerprint(s), "+
+      hits.reduce((s,i)=>s+i.after,0)+" line(s), weight "+WEIGHTS[level]);
+  }
+  const growth=recurring.reduce((s,i)=>s+Math.max(i.after-i.before,0)*WEIGHTS[i.level],0);
+  add("recurring growth",Math.min(15,growth/2),
+    "severity-weighted recurring increase "+growth);
+  const delta=as.errorRate-bs.errorRate;
+  if(delta>0)add("error-rate increase",Math.min(15,delta*1.5),
+    "error rate "+bs.errorRate+"% -> "+as.errorRate+"% (+"+delta.toFixed(2)+" pts)");
+  const services=[...new Set(fresh.map(i=>i.service))];
+  add("affected services",Math.min(9,3*services.length),
+    services.length+" service(s) with new issues: "+(services.sort().join(", ")||"none"));
+  add("fixed credit",-Math.min(10,2*fixed.length),
+    fixed.length+" fingerprint(s) fixed by this release");
+  const score=Math.max(0,Math.min(100,Math.round(factors.reduce((s,f)=>s+f.points,0))));
+  const band=score>=75?"CRITICAL":score>=50?"HIGH":score>=25?"MODERATE":"LOW";
+  return{score,band,factors};
+}
+function serviceImpact(fresh,fixed,recurring,as){
+  const map={};
+  const slot=s=>map[s]=map[s]||{service:s,newFp:0,newLines:0,fixedFp:0,
+    fixedLines:0,recurringDelta:0,weightedNew:0};
+  for(const i of fresh){const s=slot(i.service);s.newFp++;s.newLines+=i.after;
+    s.weightedNew+=i.after*WEIGHTS[i.level];}
+  for(const i of fixed){const s=slot(i.service);s.fixedFp++;s.fixedLines+=i.before;}
+  for(const i of recurring)slot(i.service).recurringDelta+=i.after-i.before;
+  const total=Math.max(as.issues,1);
+  for(const s of Object.values(map)){
+    s.blastRadiusPct=Math.round(1000*s.newLines/total)/10;
+    s.netLines=s.newLines-s.fixedLines+s.recurringDelta;
+  }
+  return Object.values(map).sort((a,b)=>b.weightedNew-a.weightedNew||b.newLines-a.newLines);
 }
 let lastReport=null;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function compare(){
   const doRedact=document.getElementById("redact").checked;
-  let b=document.getElementById("before").value, a=document.getElementById("after").value;
+  let b=document.getElementById("before").value,a=document.getElementById("after").value;
   const out=document.getElementById("out");
   if(!b.trim()||!a.trim()){out.innerHTML='<div class="verdict">Paste both a before log and an after log first, or load the sample.</div>';return;}
   if(doRedact){b=redact(b);a=redact(a);}
-  const be=parse(b),ae=parse(a),bi=index(be),ai=index(ae);
+  const be=parse(b),ae=parse(a);
+  const[bi,ai]=cluster(index(be),index(ae));
   const fresh=[],fixed=[],recurring=[];
   for(const[fp,it]of ai)if(!bi.has(fp))fresh.push({...it,before:0,after:it.count});
   for(const[fp,it]of bi){
@@ -143,33 +282,59 @@ function compare(){
   fresh.sort((x,y)=>y.after-x.after);fixed.sort((x,y)=>y.before-x.before);
   recurring.sort((x,y)=>Math.abs(y.after-y.before)-Math.abs(x.after-x.before));
   const bs=summary(be),as=summary(ae);
-  const newErrors=fresh.filter(i=>i.level==="ERROR"||i.level==="FATAL").reduce((s,i)=>s+i.after,0);
+  const risk=riskScore(fresh,fixed,recurring,bs,as);
+  const impact=serviceImpact(fresh,fixed,recurring,as);
+  const warnings=[];
+  const small=Math.min(bs.entries,as.entries),large=Math.max(bs.entries,as.entries);
+  if(small&&large/small>=2)warnings.push("Sample sizes differ materially ("+
+    bs.entries+" vs "+as.entries+" entries, "+(large/small).toFixed(1)+
+    "x). Compare per-1k-line rates, not raw counts.");
+  if(bs.durationMinutes&&as.durationMinutes){
+    const lo=Math.min(bs.durationMinutes,as.durationMinutes),
+          hi=Math.max(bs.durationMinutes,as.durationMinutes);
+    if(lo&&hi/lo>=2)warnings.push("Time windows differ materially ("+
+      bs.durationMinutes+" vs "+as.durationMinutes+" minutes, "+(hi/lo).toFixed(1)+
+      "x). Compare issues/minute, not raw counts.");
+  }
+  const newErrors=fresh.filter(i=>i.level==="ERROR"||i.level==="FATAL")
+    .reduce((s,i)=>s+i.after,0);
   let verdict,cls="";
   if(newErrors){verdict="REGRESSION RISK: "+fresh.length+" new issue fingerprint(s), "+newErrors+" new error/fatal line(s) after the release.";cls="bad";}
   else if(fixed.length&&!fresh.length){verdict="IMPROVED: "+fixed.length+" issue fingerprint(s) fixed, none new.";cls="good";}
-  else if(fresh.length){verdict="REVIEW: "+fresh.length+" new warning fingerprint(s), no new errors.";}
+  else if(fresh.length)verdict="REVIEW: "+fresh.length+" new warning fingerprint(s), no new errors.";
   else{verdict="STABLE: no new issue fingerprints after the release.";cls="good";}
-  lastReport={verdict,redacted:doRedact,before:bs,after:as,new:fresh,fixed,recurring};
-  const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  const pct=i=>i.before===0?"new":((100*(i.after-i.before)/i.before).toFixed(1).replace(/^-/,"−")+"%");
+  verdict+=" Risk score: "+risk.score+"/100 ("+risk.band+").";
+  lastReport={verdict,redacted:doRedact,riskScore:risk.score,riskBand:risk.band,
+    riskFactors:risk.factors,serviceImpact:impact,warnings,
+    before:bs,after:as,new:fresh,fixed,recurring};
+  const pct=i=>i.before===0?"new":((100*(i.after-i.before)/i.before).toFixed(1)+"%");
+  const clusterNote=i=>i.clusterSize>1?" [cluster of "+i.clusterSize+
+    " variants, confidence "+i.clusterConfidence.toFixed(2)+"]":"";
   const table=(title,color,items)=>"<h2><span class='dot' style='background:"+color+"'></span>"+title+" ("+items.length+")</h2>"+
     (items.length?"<table><tr><th>Fingerprint</th><th>Level</th><th>Service</th><th>Before → After</th><th>Signature</th></tr>"+
-      items.map(i=>"<tr><td><code>"+i.fp+"</code></td><td>"+i.level+"</td><td>"+esc(i.service)+"</td><td>"+i.before+" → "+i.after+" ("+pct(i)+")</td><td><code>"+esc(i.signature)+"</code><br><span class='muted'>"+esc(i.example)+"</span></td></tr>").join("")+"</table>"
+      items.map(i=>"<tr><td><code>"+i.fp+"</code></td><td>"+i.level+"</td><td>"+esc(i.service)+"</td><td>"+i.before+" → "+i.after+" ("+pct(i)+")</td><td><code>"+esc(i.signature)+"</code>"+esc(clusterNote(i))+"<br><span class='muted'>"+esc(i.example)+"</span></td></tr>").join("")+"</table>"
       :"<p class='muted'>None.</p>");
   out.innerHTML="<div class='verdict "+cls+"'>"+esc(verdict)+"</div>"+
+    warnings.map(w=>"<p style='color:var(--rec)'>Warning: "+esc(w)+"</p>").join("")+
     "<div class='stats'>"+
+    "<div class='stat'><b>"+risk.score+"/100</b><span>risk score ("+risk.band+")</span></div>"+
     "<div class='stat'><b>"+fresh.length+"</b><span>new fingerprints</span></div>"+
     "<div class='stat'><b>"+fixed.length+"</b><span>fixed fingerprints</span></div>"+
     "<div class='stat'><b>"+recurring.length+"</b><span>recurring</span></div>"+
     "<div class='stat'><b>"+bs.errorRate+"% → "+as.errorRate+"%</b><span>error rate</span></div>"+
-    "<div class='stat'><b>"+bs.issues+" → "+as.issues+"</b><span>issue lines (WARN+)</span></div></div>"+
+    "<div class='stat'><b>"+bs.issuesPer1k+" → "+as.issuesPer1k+"</b><span>issues / 1k lines</span></div></div>"+
+    "<h2>Risk factors</h2><table><tr><th>Factor</th><th>Points</th><th>Detail</th></tr>"+
+    risk.factors.map(f=>"<tr><td>"+esc(f.factor)+"</td><td>"+(f.points>0?"+":"")+f.points.toFixed(1)+"</td><td>"+esc(f.detail)+"</td></tr>").join("")+"</table>"+
+    "<h2>Service impact</h2><table><tr><th>Service</th><th>New fp/lines</th><th>Fixed fp/lines</th><th>Recurring delta</th><th>Blast radius</th></tr>"+
+    impact.map(s=>"<tr><td>"+esc(s.service)+"</td><td>"+s.newFp+"/"+s.newLines+"</td><td>"+s.fixedFp+"/"+s.fixedLines+"</td><td>"+(s.recurringDelta>0?"+":"")+s.recurringDelta+"</td><td>"+s.blastRadiusPct+"%</td></tr>").join("")+"</table>"+
     table("New errors and warnings","var(--new)",fresh)+
     table("Fixed by this release","var(--fixed)",fixed)+
     table("Recurring","var(--rec)",recurring)+
-    "<h2>Breakdown</h2><p class='muted'>Before levels: "+esc(JSON.stringify(bs.byLevel))+"<br>After levels: "+esc(JSON.stringify(as.byLevel))+
+    "<h2>Breakdown</h2><p class='muted'>Before formats: "+esc(JSON.stringify(bs.formats))+
+    "<br>After formats: "+esc(JSON.stringify(as.formats))+
+    "<br>Before levels: "+esc(JSON.stringify(bs.byLevel))+"<br>After levels: "+esc(JSON.stringify(as.byLevel))+
     "<br>Before services: "+esc(JSON.stringify(bs.byService))+"<br>After services: "+esc(JSON.stringify(as.byService))+"</p>";
-  document.getElementById("dlMd").disabled=false;
-  document.getElementById("dlJson").disabled=false;
+  for(const id of["dlMd","dlJson","dlHtml"])document.getElementById(id).disabled=false;
 }
 function download(name,text,type){
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();
@@ -177,8 +342,39 @@ function download(name,text,type){
 }
 function markdown(r){
   const sec=(t,items)=>"\n## "+t+" ("+items.length+")\n\n"+(items.length?items.map(i=>"- `["+i.fp+"]` **"+i.level+"** ["+i.service+"] "+i.before+" -> "+i.after+": `"+i.signature+"`\n  - Example: `"+i.example+"`").join("\n"):"None.")+"\n";
-  return "# DeployDiff incident report\n\n**Verdict:** "+r.verdict+"\n\n| | Before | After |\n|---|---|---|\n| Entries | "+r.before.entries+" | "+r.after.entries+" |\n| Issues (WARN+) | "+r.before.issues+" | "+r.after.issues+" |\n| Error rate | "+r.before.errorRate+"% | "+r.after.errorRate+"% |\n\nSecrets/PII redacted: "+(r.redacted?"yes":"no")+"\n"+
+  return "# DeployDiff incident report\n\n**Verdict:** "+r.verdict+
+    "\n\n**Risk score:** "+r.riskScore+"/100 ("+r.riskBand+")\n\n"+
+    "| Factor | Points | Detail |\n|---|---|---|\n"+
+    r.riskFactors.map(f=>"| "+f.factor+" | "+(f.points>0?"+":"")+f.points.toFixed(1)+" | "+f.detail+" |").join("\n")+
+    "\n\n| | Before | After |\n|---|---|---|\n| Entries | "+r.before.entries+" | "+r.after.entries+
+    " |\n| Issues (WARN+) | "+r.before.issues+" | "+r.after.issues+
+    " |\n| Error rate | "+r.before.errorRate+"% | "+r.after.errorRate+
+    "% |\n| Issues / 1k lines | "+r.before.issuesPer1k+" | "+r.after.issuesPer1k+
+    " |\n\nSecrets/PII redacted: "+(r.redacted?"yes":"no")+"\n"+
+    r.warnings.map(w=>"\n> Warning: "+w+"\n").join("")+
+    "\n## Service impact\n\n| Service | New fp/lines | Fixed fp/lines | Recurring delta | Blast radius |\n|---|---|---|---|---|\n"+
+    r.serviceImpact.map(s=>"| "+s.service+" | "+s.newFp+"/"+s.newLines+" | "+s.fixedFp+"/"+s.fixedLines+" | "+s.recurringDelta+" | "+s.blastRadiusPct+"% |").join("\n")+"\n"+
     sec("New errors and warnings",r.new)+sec("Fixed by this release",r.fixed)+sec("Recurring",r.recurring);
+}
+function htmlReport(r){
+  const sec=(t,items)=>"<h2>"+esc(t)+" ("+items.length+")</h2>"+
+    (items.length?"<table><tr><th>Level</th><th>Service</th><th>Before → After</th><th>Signature</th></tr>"+
+      items.map(i=>"<tr><td>"+i.level+"</td><td>"+esc(i.service)+"</td><td>"+i.before+" → "+i.after+"</td><td><code>"+esc(i.signature)+"</code><br>"+esc(i.example)+"</td></tr>").join("")+"</table>"
+      :"<p>None.</p>");
+  return "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"+
+    "<title>DeployDiff incident report</title><style>"+
+    "body{font:15px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;margin:0;background:#0f1419;color:#e6edf3}"+
+    "main{max-width:1080px;margin:auto;padding:28px 20px}table{width:100%;border-collapse:collapse;background:#171e26}"+
+    "th,td{text-align:left;padding:9px 12px;border-bottom:1px solid #2a3644;font-size:13.5px}"+
+    "code{font:12px ui-monospace,Menlo,Consolas,monospace;word-break:break-all}</style></head>"+
+    "<body><main><h1>DeployDiff incident report</h1><p><strong>"+esc(r.verdict)+"</strong></p>"+
+    r.warnings.map(w=>"<p>Warning: "+esc(w)+"</p>").join("")+
+    "<h2>Risk factors</h2><table><tr><th>Factor</th><th>Points</th><th>Detail</th></tr>"+
+    r.riskFactors.map(f=>"<tr><td>"+esc(f.factor)+"</td><td>"+f.points.toFixed(1)+"</td><td>"+esc(f.detail)+"</td></tr>").join("")+"</table>"+
+    "<h2>Service impact</h2><table><tr><th>Service</th><th>New fp/lines</th><th>Fixed fp/lines</th><th>Blast radius</th></tr>"+
+    r.serviceImpact.map(s=>"<tr><td>"+esc(s.service)+"</td><td>"+s.newFp+"/"+s.newLines+"</td><td>"+s.fixedFp+"/"+s.fixedLines+"</td><td>"+s.blastRadiusPct+"%</td></tr>").join("")+"</table>"+
+    sec("New errors and warnings",r.new)+sec("Fixed by this release",r.fixed)+
+    sec("Recurring",r.recurring)+"</main></body></html>\n";
 }
 const SAMPLE_BEFORE=`2026-12-30T09:00:01Z INFO [checkout] service started version 1.4.2
 2026-12-30T09:02:03Z ERROR [payments] gateway timeout after 3000ms request 9f2c1a44-1234-4abc-9def-0123456789ab
@@ -199,6 +395,7 @@ document.getElementById("sample").addEventListener("click",()=>{
 });
 document.getElementById("dlMd").addEventListener("click",()=>lastReport&&download("deploydiff-report.md",markdown(lastReport),"text/markdown"));
 document.getElementById("dlJson").addEventListener("click",()=>lastReport&&download("deploydiff-report.json",JSON.stringify(lastReport,null,2),"application/json"));
+document.getElementById("dlHtml").addEventListener("click",()=>lastReport&&download("deploydiff-report.html",htmlReport(lastReport),"text/html"));
 for(const[ta,file]of[["before","beforeFile"],["after","afterFile"]]){
   document.getElementById(file).addEventListener("change",async e=>{
     const f=e.target.files[0]; if(f)document.getElementById(ta).value=await f.text();

@@ -1,0 +1,23 @@
+# Copy to deploydiff.toml in the directory you run deploy-diff from,
+# or pass --config deploydiff.example.toml explicitly.
+
+# Lines matching any of these regexes are ignored (known noise).
+ignore_patterns = [
+  "health check failed",
+  "slow query",
+]
+
+# CI gate threshold used with --fail-on-risk.
+fail_risk_threshold = 70
+
+# Token similarity (0-1) at/above which near-duplicate error messages
+# cluster into one fingerprint. Set to 1.0 to disable clustering.
+similarity_threshold = 0.82
+
+# Warn when one log is this many times larger (entries or time window).
+sample_ratio_warn = 2.0
+
+[severity_weights]
+WARN = 1.0
+ERROR = 3.0
+FATAL = 5.0

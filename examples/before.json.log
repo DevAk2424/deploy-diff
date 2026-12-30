@@ -1,0 +1,5 @@
+{"ts": "2026-12-30T09:00:01Z", "level": "info", "service": "checkout", "msg": "service started version 1.4.2"}
+{"ts": "2026-12-30T09:02:03Z", "level": "error", "service": "payments", "msg": "gateway timeout after 3000ms request 9f2c1a44-1234-4abc-9def-0123456789ab"}
+{"ts": "2026-12-30T09:03:44Z", "level": 50, "service": "payments", "msg": "gateway timeout after 5120ms request 77aa10bc-2222-4def-8abc-0123456789cd"}
+{"ts": "2026-12-30T09:04:10Z", "level": "error", "service": "inventory", "msg": "stock reserve failed sku A-100"}
+{"ts": "2026-12-30T09:05:31Z", "level": "warn", "service": "checkout", "msg": "slow query took 1840ms on /api/cart"}

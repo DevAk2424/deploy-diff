@@ -1,0 +1,5 @@
+{"ts": "2026-12-30T11:00:01Z", "level": "info", "service": "checkout", "msg": "service started version 1.5.0"}
+{"ts": "2026-12-30T11:02:03Z", "level": "error", "service": "payments", "msg": "gateway timeout after 4100ms request 1111aaaa-3333-4abc-9def-0123456789ef"}
+{"ts": "2026-12-30T11:03:44Z", "level": "warn", "service": "checkout", "msg": "slow query took 1930ms on /api/cart"}
+{"ts": "2026-12-30T11:04:10Z", "level": "error", "service": "search", "msg": "connection refused to 10.0.4.17:9200 index products"}
+{"ts": "2026-12-30T11:05:31Z", "level": "fatal", "service": "billing", "msg": "schema mismatch column tax_rate missing"}
